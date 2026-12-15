@@ -791,6 +791,18 @@ textarea.in { resize: vertical; min-height: 84px; }
   background: #D42E12;
   color: #FFFFFF;
 }
+.btn.unshare {
+  border: 1.5px solid #D42E12;
+  background: rgba(212, 46, 18, 0.08);
+  color: var(--l1);
+}
+.btn.unshare:hover:not(:disabled) {
+  background: rgba(212, 46, 18, 0.16);
+}
+.btn.unshare:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
 .family-list {
   display: flex;
   flex-wrap: wrap;
@@ -1526,6 +1538,7 @@ textarea.in { resize: vertical; min-height: 84px; }
         <div class="family-actions">
           <div class="family-btn-row">
             <button type="button" class="btn sm" id="fam-share-btn">📡 내 위치 공유 시작</button>
+            <button type="button" class="btn unshare sm" id="fam-unshare-btn" disabled>🚫 내 위치 공유 해제</button>
             <button type="button" class="btn ghost sm" id="fam-join-btn">가족 위치 불러오기</button>
           </div>
           <span class="note" id="fam-status" style="font-size:12px">이름을 입력하고 위치 공유를 켜세요.</span>
@@ -3127,8 +3140,8 @@ textarea.in { resize: vertical; min-height: 84px; }
     var panel = $('panel-map');
     if (lfMap || !window.L || !$('turkey-map') || (panel && panel.hidden)) return;
     lfMap = L.map('turkey-map', { zoomControl: true, scrollWheelZoom: true }).setView([38.9, 31.2], 6);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Tiles &copy; Esri',
       maxZoom: 19
     }).addTo(lfMap);
     lfRouteLayer = L.layerGroup().addTo(lfMap);
@@ -3259,7 +3272,15 @@ textarea.in { resize: vertical; min-height: 84px; }
     renderFamilyMarkers();
   }
 
+  function updateUnshareButton() {
+    var unshareBtn = $('fam-unshare-btn');
+    if (!unshareBtn) return;
+    var hasMyPin = !!(famMembers && famMembers[myProfile.id]);
+    unshareBtn.disabled = !(famWatchId !== null || hasMyPin);
+  }
+
   function renderFamilyMarkers() {
+    updateUnshareButton();
     var listEl = $('fam-list');
     if (listEl) listEl.textContent = '';
     if (lfFamilyLayer) lfFamilyLayer.clearLayers();
@@ -3273,7 +3294,9 @@ textarea.in { resize: vertical; min-height: 84px; }
       var m = famMembers[k];
       if (!m || typeof m.lat !== 'number' || typeof m.lng !== 'number') return;
 
-      var safeName = escapeHtml(m.name || '가족');
+      var isMe = (k === myProfile.id);
+      var displayName = (isMe ? '나 · ' : '') + (m.name || '가족');
+      var safeName = escapeHtml(displayName);
       var col = m.color || '#2563EB';
       var ago = timeAgo(m.updatedAt || Date.now());
       var gDir = 'https://www.google.com/maps/dir/?api=1&destination=' + m.lat + ',' + m.lng;
@@ -3310,7 +3333,7 @@ textarea.in { resize: vertical; min-height: 84px; }
           }
         },
           h('i', { style: 'background:' + col }),
-          h('span', { text: m.name || '가족' }),
+          h('span', { text: displayName }),
           h('small', { text: ago })
         ));
       }
@@ -3354,7 +3377,8 @@ textarea.in { resize: vertical; min-height: 84px; }
       famWatchId = null;
       btn.textContent = '📡 내 위치 공유 시작';
       btn.classList.remove('sharing');
-      st.textContent = '위치 공유가 중지되었습니다. (마지막 위치는 지도에 유지됨)';
+      updateUnshareButton();
+      st.textContent = '위치 공유가 일시 중지되었습니다. (지도에서 내 핀까지 지우려면 "내 위치 공유 해제"를 누르세요)';
       return;
     }
 
@@ -3419,9 +3443,11 @@ textarea.in { resize: vertical; min-height: 84px; }
         }
         btn.textContent = '📡 내 위치 공유 시작';
         btn.classList.remove('sharing');
+        updateUnshareButton();
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
     );
+    updateUnshareButton();
   }
 
   function renderMapUI() {
@@ -3492,7 +3518,39 @@ textarea.in { resize: vertical; min-height: 84px; }
     });
   }
 
+  function unshareMyLocation() {
+    var shareBtn = $('fam-share-btn');
+    var st = $('fam-status');
+
+    if (famWatchId !== null) {
+      navigator.geolocation.clearWatch(famWatchId);
+      famWatchId = null;
+    }
+    if (shareBtn) {
+      shareBtn.textContent = '📡 내 위치 공유 시작';
+      shareBtn.classList.remove('sharing');
+    }
+
+    if (!fbRoomRef && initFirebase()) {
+      var roomVal = ($('fam-room') && $('fam-room').value) || myProfile.room || 'hasfamily2026';
+      subscribeRoom(roomVal, false);
+    }
+
+    if (fbRoomRef) {
+      fbRoomRef.child(myProfile.id).remove().catch(function (e) {
+        console.error('Firebase unshare error:', e);
+      });
+    }
+    delete famMembers[myProfile.id];
+    renderFamilyMarkers();
+
+    if (st) {
+      st.textContent = '내 위치 공유가 해제되어 지도에서 내 위치가 삭제되었습니다.';
+    }
+  }
+
   $('fam-share-btn').addEventListener('click', toggleFamilyShare);
+  $('fam-unshare-btn').addEventListener('click', unshareMyLocation);
   $('fam-join-btn').addEventListener('click', function () {
     var roomVal = ($('fam-room').value || 'hasfamily2026').trim();
     subscribeRoom(roomVal, true);
